@@ -4,6 +4,7 @@
 var obsidian = require("obsidian");
 var { CuModal } = require('./modals');
 var { parseCanvas, parseExcalidraw } = require('./helpers');
+var XLSX = (() => { try { return require('xlsx'); } catch(e) { return null; } })();
 var TEXT_EXTENSIONS = new Set(["md", "txt", "csv", "json", "yaml", "yml", "xml", "html", "htm", "js", "jsx", "ts", "tsx", "css", "scss", "py", "java", "c", "cc", "cpp", "h", "hpp", "sql", "log", "canvas", "excalidraw"]);
 function chatId() {
   return `chat-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -202,7 +203,9 @@ async function buildContextText(app, contexts) {
 async function unzipEntries(buffer) {
   try {
     const bytes = new Uint8Array(buffer);
-    if (window.fflate?.unzipSync) return window.fflate.unzipSync(bytes);
+    // Try fflate — available via window.fflate or require('fflate') in Obsidian
+    const fflate = window.fflate ?? (() => { try { return require('fflate'); } catch(e) { return null; } })();
+    if (fflate?.unzipSync) return fflate.unzipSync(bytes);
     const entries = {};
     const dec = new TextDecoder();
     let offset = 0;
@@ -229,7 +232,7 @@ async function unzipEntries(buffer) {
         offset++;
       }
     }
-    return entries;
+    return Object.keys(entries).length > 0 ? entries : null;
   } catch (e) {
     return null;
   }
@@ -256,34 +259,14 @@ async function extractDocx(buffer) {
 }
 async function extractXlsx(buffer) {
   try {
-    const entries = await unzipEntries(buffer);
-    if (!entries) return null;
-    let sharedStrings = [];
-    const sharedXml = entries["xl/sharedStrings.xml"];
-    if (sharedXml) {
-      const xml = new TextDecoder().decode(sharedXml);
-      const items = xml.match(/<si[ >][\s\S]*?<\/si>/g) || [];
-      sharedStrings = items.map((si) => {
-        const runs = si.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || [];
-        return runs.map((r) => decodeXmlEntities(r.replace(/<t[^>]*>/, "").replace(/<\/t>/, ""))).join("");
-      });
-    }
-    const sheetNames = Object.keys(entries).filter((n) => /^xl\/worksheets\/.+\.xml$/i.test(n)).sort();
-    if (!sheetNames.length) return null;
-    const blocks = sheetNames.map((name, idx) => {
-      const xml = new TextDecoder().decode(entries[name]);
-      const rows = xml.match(/<row[ >][\s\S]*?<\/row>/g) || [];
-      const lines = rows.map((row) => {
-        const cells = row.match(/<c[ >][\s\S]*?<\/c>|<c[^>]*\/>/g) || [];
-        return cells.map((cell) => {
-          const v = cell.match(/<v>([\s\S]*?)<\/v>/);
-          if (!v) return "";
-          return /t="s"/.test(cell) ? sharedStrings[parseInt(v[1], 10)] ?? "" : v[1];
-        }).join("\t");
-      });
-      return `Sheet${idx + 1}:\n${lines.join("\n")}`;
+    if (!XLSX) return null;
+    const workbook = XLSX.read(new Uint8Array(buffer), { type: 'array' });
+    const blocks = workbook.SheetNames.map((name) => {
+      const sheet = workbook.Sheets[name];
+      const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false });
+      return `Sheet: ${name}\n${csv}`;
     });
-    const text = blocks.join("\n\n").trim();
+    const text = blocks.join('\n\n').trim();
     return text ? text.slice(0, 8e4) : null;
   } catch (e) {
     return null;

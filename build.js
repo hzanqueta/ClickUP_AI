@@ -10,6 +10,7 @@ const args = [
   '--target=es2020',
   '--format=cjs',
   '--external:obsidian',
+  '--alias:xlsx=./node_modules/xlsx/dist/xlsx.mini.min.js',
   '--outfile=main.js',
   '--log-level=info',
 ];
