@@ -168,8 +168,11 @@ Answer in the language used by the user. If the user asks to create tasks or rew
       model,
       messages,
       max_tokens: genParams.maxTokens ?? 2048,
-      ...genParams.temperature != null ? { temperature: genParams.temperature } : {},
-      ...genParams.topP != null ? { top_p: genParams.topP } : {}
+      // Claude API rejects requests with both temperature and top_p set.
+      // Priority: temperature wins if both are set.
+      ...(genParams.temperature != null
+        ? { temperature: genParams.temperature }
+        : genParams.topP != null ? { top_p: genParams.topP } : {})
     };
     if (systemCtx) body.system = systemCtx;
     const res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -267,179 +270,10 @@ RULES:
     return (await res.json()).content?.[0]?.text || "";
   }
 };
-// OpenAI-compatible Chat Completions providers (Groq, OpenAI itself). Same
-// structural pattern as ClaudeAPI (chat/normalize/normalizeVision/apply) —
-// no normalizePdf, since neither provider supports PDF natively in this
-// integration; normalizeVision and chat() both throw a clear error for PDF
-// or other attachment types they can't read, the same way ClaudeAPI does
-// for attachment types it doesn't support.
-var GroqAPI = class {
-  constructor(apiKey) {
-    this.apiKey = apiKey;
-  }
-  _headers() {
-    return { "Content-Type": "application/json", "Authorization": `Bearer ${this.apiKey}` };
-  }
-  async _post(body) {
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: this._headers(),
-      body: JSON.stringify(body)
-    });
-    if (!res.ok) {
-      const e = await res.text();
-      throw new Error(`Groq API ${res.status}: ${e}`);
-    }
-    return await res.json();
-  }
-  // Only qwen/qwen3.6-27b is vision-capable on Groq — gpt-oss-120b is
-  // text-only, per the spec ("não aceita imagem, lançar erro se tentarem
-  // mandar attachment de imagem com esse modelo").
-  async chat(history, contextText, model = "openai/gpt-oss-120b", genParams = {}) {
-    const supportsImage = model === "qwen/qwen3.6-27b";
-    const builtinSystem = contextText ? `Output only direct answers without reasoning blocks. You are a helpful assistant working inside Obsidian. Use the supplied Obsidian context when it is relevant.
-
-OBSIDIAN CONTEXT:
-${contextText.slice(0, 6e4)}
-
-Answer in the language used by the user. If the user asks to create tasks or rewrite content, provide the result directly.` : "Output only direct answers without reasoning blocks. You are a helpful assistant for Obsidian note-taking. Answer in the language used by the user.";
-    const systemParts = [];
-    if (!genParams.disableBuiltinSystemPrompt) systemParts.push(builtinSystem);
-    if (genParams.systemPrompt?.trim()) systemParts.push(genParams.systemPrompt.trim());
-    const systemText = systemParts.join("\n\n");
-    const messages = [];
-    if (systemText) messages.push({ role: "system", content: systemText });
-    history.forEach((m) => {
-      if (m.role === "model") {
-        messages.push({ role: "assistant", content: m.text || "" });
-        return;
-      }
-      let textBody = m.text || "Please analyze the attached file(s).";
-      const imageParts = [];
-      (m.attachments || []).forEach((att) => {
-        if (att.kind === "text" && att.text) {
-          textBody = `ATTACHED FILE: ${att.name}\n${att.text}\n\n${textBody}`;
-        } else if (att.data && att.mimeType?.startsWith("image/")) {
-          if (!supportsImage) throw new Error(`${model} does not support image attachments on Groq. Use Qwen (qwen/qwen3.6-27b) for this attachment.`);
-          imageParts.push({ type: "image_url", image_url: { url: `data:${att.mimeType};base64,${att.data}` } });
-        } else if (att.data) {
-          throw new Error(`${model} cannot read ${att.name} (${att.mimeType || "unknown type"}) directly on Groq. Use Gemini or Claude for this attachment, or convert it to text/image.`);
-        } else {
-          textBody = `Attachment metadata: ${att.name || "file"}. The original file data is no longer available in this restored conversation.\n\n${textBody}`;
-        }
-      });
-      messages.push(imageParts.length ? { role: "user", content: [{ type: "text", text: textBody }, ...imageParts] } : { role: "user", content: textBody });
-    });
-    const data = await this._post({
-      model,
-      messages,
-      max_tokens: genParams.maxTokens ?? 2048,
-      temperature: genParams.temperature ?? 0.7,
-      top_p: genParams.topP ?? 0.95
-    });
-    let result = data.choices?.[0]?.message?.content || "";
-    // Strip every <think>...</think> block Qwen emits — global regex, not
-    // a single replace, so multiple consecutive blocks are all removed in
-    // one pass instead of leaving the 2nd/3rd+ block behind.
-    result = result.replace(/<think>[\s\S]*?<\/think>\s*/g, "").trim();
-    // Strip thinking blocks if Qwen - keep only content starting with "##" for normalize/vision, or direct chat for chat
-    if (result.includes("Here's a thinking process:") || result.includes("1. Analyze")) {
-      const taskIndex = result.indexOf("## ");
-      if (taskIndex > 0) {
-        result = result.substring(taskIndex);
-      }
-    }
-    return result;
-  }
-  async normalize(text, model = "openai/gpt-oss-120b") {
-    const prompt = `Do not include any thinking, reasoning, analysis, or thought process. Output only the final formatted result.
-
-Rewrite the note below into the following format. Preserve all information exactly — do not add, remove, or interpret content. Replace the entire note content with the result. Do not add any preamble or explanation.
-
-NOTE:
-${text}
-
-OUTPUT FORMAT:
-
-## Context
-One paragraph with the background and context of the note. If no context can be identified, write "No additional context."
-
-## Tasks
-- [ ] Parent task name <!-- due: YYYY-MM-DD --> <!-- priority: N --> <!-- comment: optional comment -->
-  - [ ] Subtask name
-- [ ] Another parent task
-
-RULES:
-- Everything that is not a task goes into ## Context.
-- Tasks go under ## Tasks. Subtasks are indented with exactly 2 spaces.
-- Only add <!-- due: ... --> if a date is explicitly mentioned for that task.
-- Only add <!-- priority: N --> if priority is explicitly stated or strongly implied (e.g. "urgent", "asap", "critical" → 1; "high" → 2; "low priority" → 4). Omit if uncertain.
-- Only add <!-- comment: ... --> if there is specific additional context for that task.`;
-    const data = await this._post({ model, messages: [{ role: "user", content: prompt }], max_tokens: 2048 });
-    let result = data.choices?.[0]?.message?.content || "";
-    // Strip every <think>...</think> block Qwen emits — global regex, not
-    // a single replace, so multiple consecutive blocks are all removed in
-    // one pass instead of leaving the 2nd/3rd+ block behind.
-    result = result.replace(/<think>[\s\S]*?<\/think>\s*/g, "").trim();
-    // Strip thinking blocks - keep only content starting with "##"
-    const taskIndex = result.indexOf("## ");
-    if (taskIndex > 0) {
-      result = result.substring(taskIndex);
-    }
-    return result;
-  }
-  async normalizeVision(base64, mimeType, model = "qwen/qwen3.6-27b") {
-    if (mimeType === "application/pdf") throw new Error("Groq models cannot read PDF files directly in this integration. Use Gemini or Claude for PDF normalize.");
-    if (model !== "qwen/qwen3.6-27b") throw new Error(`${model} does not support image input on Groq. Use Qwen (qwen/qwen3.6-27b) instead.`);
-    const prompt = `Do not include any thinking, reasoning, analysis, or thought process. Output only the final formatted result.
-
-Analyse this file and extract all information visible in it. Then rewrite into the following format.
-
-## Context
-One paragraph with background and context. If none, write "No additional context."
-
-## Tasks
-- [ ] Task name <!-- due: YYYY-MM-DD --> <!-- priority: N --> <!-- comment: optional -->
-  - [ ] Subtask
-
-RULES: Everything that is not a task goes into ## Context. Only add due/comment/priority if explicitly present. Only add <!-- priority: N --> if explicitly stated or strongly implied (e.g. "urgent", "asap", "critical" → 1; "high" → 2; "low priority" → 4). Omit if uncertain. Do not add preamble.`;
-    const data = await this._post({
-      model,
-      messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } }] }],
-      max_tokens: 2048
-    });
-    let result = data.choices?.[0]?.message?.content || "";
-    // Strip every <think>...</think> block Qwen emits — global regex, not
-    // a single replace, so multiple consecutive blocks are all removed in
-    // one pass instead of leaving the 2nd/3rd+ block behind.
-    result = result.replace(/<think>[\s\S]*?<\/think>\s*/g, "").trim();
-    // Strip thinking blocks - keep only content starting with "##"
-    const taskIndex = result.indexOf("## ");
-    if (taskIndex > 0) {
-      result = result.substring(taskIndex);
-    }
-    return result;
-  }
-  async apply(noteContent, aiResponse, model = "openai/gpt-oss-120b") {
-    const prompt = `You are editing an Obsidian note. Integrate the new content into the note naturally.
-
-CURRENT NOTE:
-${noteContent}
-
-NEW CONTENT TO INTEGRATE:
-${aiResponse}
-
-INSTRUCTIONS:
-- Rewrite the full note integrating the new content naturally.
-- Preserve the ## Context / ## Tasks structure if present.
-- Do not add preamble or explanation — output only the final note.`;
-    const data = await this._post({ model, messages: [{ role: "user", content: prompt }], max_tokens: 1024 });
-    return data.choices?.[0]?.message?.content || "";
-  }
-};
-// Same OpenAI Chat Completions format as GroqAPI, different endpoint/key —
-// both gpt-5.4-mini and gpt-5.4 support images natively, so (unlike Groq)
-// there's no per-model vision check here. Still no PDF support.
+// OpenAI Chat Completions provider. Same structural pattern as ClaudeAPI
+// (chat/normalize/normalizeVision/apply) — both gpt-5.4-mini and gpt-5.4
+// support images natively, so there's no per-model vision check here.
+// Still no PDF support.
 var OpenAIAPI = class {
   constructor(apiKey) {
     this.apiKey = apiKey;
@@ -565,7 +399,6 @@ INSTRUCTIONS:
 function getAIClient(modelId, settings) {
   const def = [...NORMALIZE_MODELS, ...CHAT_MODELS].find((m) => m.id === modelId);
   if (def?.provider === "claude") return new ClaudeAPI(settings.claudeApiKey);
-  if (def?.provider === "groq") return new GroqAPI(settings.groqApiKey);
   if (def?.provider === "openai") return new OpenAIAPI(settings.openaiApiKey);
   return new GeminiAPI(settings.geminiApiKey);
 }
@@ -575,16 +408,16 @@ function getAIClient(modelId, settings) {
 // the next step. callFn receives (modelId, apiKey) and returns the API
 // call's result text — every call site below wraps its own client/method
 // call in a closure so this stays generic across normalize/chat/vision.
+// Groq was removed as a chat/normalize provider — both chains are
+// Gemini-only now (groqApiKey is kept in settings for future Whisper
+// audio transcription support, unrelated to these chains).
 const TEXT_FREE_TIER_CHAIN = [
-  { id: "openai/gpt-oss-120b", keyField: "groqApiKey" },
   { id: "gemini-3.1-flash-lite", keyField: "geminiApiKey" },
-  { id: "qwen/qwen3.6-27b", keyField: "groqApiKey" },
   { id: "gemini-3.5-flash", keyField: "geminiApiKey" }
 ];
 const IMAGE_FREE_TIER_CHAIN = [
   { id: "gemini-3.5-flash", keyField: "geminiApiKey" },
-  { id: "gemini-3.1-flash-lite", keyField: "geminiApiKey" },
-  { id: "qwen/qwen3.6-27b", keyField: "groqApiKey" }
+  { id: "gemini-3.1-flash-lite", keyField: "geminiApiKey" }
 ];
 async function runFreeTierFallback(chain, settings, callFn) {
   for (const step of chain) {
@@ -600,4 +433,4 @@ async function runFreeTierFallback(chain, settings, callFn) {
   }
   return null;
 }
-module.exports = { GeminiAPI, ClaudeAPI, GroqAPI, OpenAIAPI, getAIClient, TEXT_FREE_TIER_CHAIN, IMAGE_FREE_TIER_CHAIN, runFreeTierFallback };
+module.exports = { GeminiAPI, ClaudeAPI, OpenAIAPI, getAIClient, TEXT_FREE_TIER_CHAIN, IMAGE_FREE_TIER_CHAIN, runFreeTierFallback };

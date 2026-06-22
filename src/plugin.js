@@ -61,13 +61,13 @@ var ClickUpSettingsTab = class extends obsidian.PluginSettingTab {
       // selected yet) \u2014 fall back to the first still-available *real*
       // model (excluding "auto"), in list order. "auto-free" is always
       // first in NORMALIZE_MODELS/CHAT_MODELS and getAvailableModels()
-      // keeps it whenever Gemini or Groq has a key \u2014 so picking
-      // available[0] directly was landing on "auto" whenever one of
-      // those two was still configured, even though a real model with
-      // its own key was available and should have been preferred. Only
-      // fall through to "auto" itself when zero real models have a key
-      // (auto is then the last resort, still gated on Gemini/Groq per
-      // getAvailableModels() above); only fall through to empty when
+      // keeps it whenever Gemini has a key \u2014 so picking available[0]
+      // directly was landing on "auto" whenever Gemini was still
+      // configured, even though a real model with its own key was
+      // available and should have been preferred. Only fall through to
+      // "auto" itself when zero real models have a key (auto is then the
+      // last resort, still gated on Gemini per getAvailableModels()
+      // above); only fall through to empty when
       // nothing is available at all.
       const realAvailable = available.filter((m) => m.provider !== "auto");
       const autoAvailable = available.find((m) => m.provider === "auto");
@@ -101,7 +101,7 @@ var ClickUpSettingsTab = class extends obsidian.PluginSettingTab {
         refreshModelDropdowns();
       });
     });
-    new obsidian.Setting(containerEl).setName("Groq API Key").setDesc("Optional \u2014 enables free Groq models (console.groq.com)").addText((text) => {
+    new obsidian.Setting(containerEl).setName("Groq API Key").setDesc("Groq API key \u2014 currently used for audio transcription (Whisper). Chat and normalize use Gemini, Claude, and OpenAI.").addText((text) => {
       text.inputEl.type = "password";
       text.setPlaceholder("gsk_...").setValue(s.groqApiKey).onChange(async (val) => {
         plugin.settings.groqApiKey = val.trim();
@@ -134,7 +134,7 @@ var ClickUpSettingsTab = class extends obsidian.PluginSettingTab {
         plugin.refreshSidebar();
       });
     });
-    new obsidian.Setting(containerEl).setName("Default model \u2014 Chat").setDesc("Groq GPT-OSS recommended (free, fast). $ = paid, \u26a1 = fast, \ud83d\udc41 = vision.").addDropdown((dd) => {
+    new obsidian.Setting(containerEl).setName("Default model \u2014 Chat").setDesc("Gemini Lite recommended (free, fast). $ = paid, \u26a1 = fast, \ud83d\udc41 = vision.").addDropdown((dd) => {
       chatDd = dd;
       populateModelDropdown(dd, CHAT_MODELS, "defaultChatModel");
       dd.onChange(async (val) => {
@@ -328,8 +328,8 @@ var ClickUpPlugin2 = class extends obsidian.Plugin {
       new obsidian.Notice(`Normalize does not support .${ext} files.`);
       return;
     }
-    if (!this.settings.geminiApiKey && !this.settings.claudeApiKey && !this.settings.groqApiKey && !this.settings.openaiApiKey) {
-      new obsidian.Notice("No AI key set. Add a Gemini, Anthropic, Groq, or OpenAI key in Settings.");
+    if (!this.settings.geminiApiKey && !this.settings.claudeApiKey && !this.settings.openaiApiKey) {
+      new obsidian.Notice("No AI key set. Add a Gemini, Anthropic, or OpenAI key in Settings.");
       return;
     }
     const model = this._sessionNormalizeModel || this.settings.defaultNormalizeModel;
@@ -392,7 +392,7 @@ var ClickUpPlugin2 = class extends obsidian.Plugin {
               const outcome = await runFreeTierFallback(IMAGE_FREE_TIER_CHAIN, this.settings, (stepId) => getAIClient(stepId, this.settings).normalizeVision(base64, "image/png", stepId));
               if (!outcome) {
                 notice.hide();
-                new obsidian.Notice("Free tier exhausted. Add a Gemini or Groq API key in Settings, or try again later.");
+                new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later.");
                 return;
               }
               normalized = outcome.result;
@@ -422,7 +422,7 @@ var ClickUpPlugin2 = class extends obsidian.Plugin {
           const outcome = await runFreeTierFallback(TEXT_FREE_TIER_CHAIN, this.settings, (stepId) => getAIClient(stepId, this.settings).normalize(content, stepId));
           if (!outcome) {
             notice.hide();
-            new obsidian.Notice("Free tier exhausted. Add a Gemini or Groq API key in Settings, or try again later.");
+            new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later.");
             return;
           }
           normalized = outcome.result;
@@ -506,7 +506,7 @@ ${content.split("\n").map((l) => "> " + l).join("\n")}
           const outcome = await runFreeTierFallback(IMAGE_FREE_TIER_CHAIN, this.settings, (stepId) => getAIClient(stepId, this.settings).normalizeVision(base64, mimeType, stepId));
           if (!outcome) {
             notice.hide();
-            new obsidian.Notice("Free tier exhausted. Add a Gemini or Groq API key in Settings, or try again later.");
+            new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later.");
             return;
           }
           normalized = outcome.result;
@@ -539,24 +539,22 @@ ${content.split("\n").map((l) => "> " + l).join("\n")}
         }
         // Claude needs its own normalizePdf() (document content block) \u2014
         // unlike Gemini, it can't take a PDF through normalizeVision().
-        // Groq/OpenAI don't support PDF at all; their normalizeVision()
-        // throws a clear error for it, surfaced below via apiErrorMessage.
+        // OpenAI doesn't support PDF at all; its normalizeVision() throws
+        // a clear error for it, surfaced below via apiErrorMessage.
         const callDirectModel = () => {
           const client = getAIClient(model, this.settings);
           return modelDef?.provider === "claude" ? client.normalizePdf(base64, model) : client.normalizeVision(base64, "application/pdf", model);
         };
         let pdfLabel = label;
         if (model === "auto-free") {
-          // Qwen (3rd link) has no normalizePdf and explicitly rejects PDF
-          // mime types in GroqAPI.normalizeVision() \u2014 that throw is caught
-          // by runFreeTierFallback the same as any other failed step, so
-          // reaching that link for a PDF just falls straight through to
-          // the exhausted-chain notice below, matching the spec ("para PDF,
-          // se chegar ao 3\u00ba elo, pular direto para o aviso de esgotado").
+          // IMAGE_FREE_TIER_CHAIN is Gemini-only \u2014 both links support PDF
+          // via normalizeVision(), so this either succeeds on the first
+          // configured Gemini key or falls straight through to the
+          // exhausted-chain notice below if no Gemini key is set.
           const outcome = await runFreeTierFallback(IMAGE_FREE_TIER_CHAIN, this.settings, (stepId) => getAIClient(stepId, this.settings).normalizeVision(base64, "application/pdf", stepId));
           if (!outcome) {
             notice.hide();
-            new obsidian.Notice("Free tier exhausted. Add a Gemini or Groq API key in Settings, or try again later.");
+            new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later.");
             return;
           }
           normalized = outcome.result;

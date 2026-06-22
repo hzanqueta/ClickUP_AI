@@ -28,10 +28,10 @@ var DEFAULT_SETTINGS = {
   groqApiKey: "",
   openaiApiKey: "",
   defaultNormalizeModel: "gemini-3.1-flash-lite",
-  defaultChatModel: "openai/gpt-oss-120b",
+  defaultChatModel: "gemini-3.1-flash-lite",
   normalizeOutputFolder: "Notes",
-  chatTemperature: 0.7,
-  chatTopP: 0.95,
+  chatTemperature: 0.3,
+  chatTopP: 0.9,
   chatTopK: 40,
   chatMaxTokens: 2048,
   chatSystemPrompt: "",
@@ -44,8 +44,6 @@ var NORMALIZE_MODELS = [
   { id: "auto-free", label: "Automatic (Free Tier)", provider: "auto", free: true, vision: true, fast: false },
   { id: "gemini-3.1-flash-lite", label: "Gemini Lite", provider: "gemini", free: true, vision: true, fast: true },
   { id: "gemini-3.5-flash", label: "Gemini Flash", provider: "gemini", free: true, vision: true, fast: false },
-  { id: "openai/gpt-oss-120b", label: "Groq GPT-OSS", provider: "groq", free: true, vision: false, fast: false },
-  { id: "qwen/qwen3.6-27b", label: "Groq Qwen", provider: "groq", free: true, vision: true, fast: false },
   { id: "claude-haiku-4-5-20251001", label: "Haiku", provider: "claude", free: false, vision: true, fast: true },
   { id: "claude-sonnet-4-6", label: "Sonnet", provider: "claude", free: false, vision: true, fast: false },
   { id: "gpt-5.4-mini", label: "GPT-5.4 mini", provider: "openai", free: false, vision: true, fast: true },
@@ -55,8 +53,6 @@ var CHAT_MODELS = [
   { id: "auto-free", label: "Automatic (Free Tier)", provider: "auto", free: true, vision: true, fast: false },
   { id: "gemini-3.1-flash-lite", label: "Gemini Lite", provider: "gemini", free: true, vision: true, fast: true },
   { id: "gemini-3.5-flash", label: "Gemini Flash", provider: "gemini", free: true, vision: true, fast: false },
-  { id: "openai/gpt-oss-120b", label: "Groq GPT-OSS", provider: "groq", free: true, vision: false, fast: false },
-  { id: "qwen/qwen3.6-27b", label: "Groq Qwen", provider: "groq", free: true, vision: true, fast: false },
   { id: "claude-haiku-4-5-20251001", label: "Haiku", provider: "claude", free: false, vision: true, fast: true },
   { id: "claude-sonnet-4-6", label: "Sonnet", provider: "claude", free: false, vision: true, fast: false },
   { id: "gpt-5.4-mini", label: "GPT-5.4 mini", provider: "openai", free: false, vision: true, fast: true },
@@ -66,16 +62,16 @@ var CHAT_MODELS = [
 // API keys currently in settings" — shared by the Settings tab's "Default
 // model" dropdowns, the Task tab's normalize quick-select, and the AI tab's
 // chat quick-select. Each provider is gated on its own key; "auto"
-// (Automatic/Free Tier) is gated on Gemini or Groq specifically, since
+// (Automatic/Free Tier) is gated on Gemini specifically, since
 // TEXT_FREE_TIER_CHAIN/IMAGE_FREE_TIER_CHAIN in api-ai.js only ever use
-// those two keyFields, never Claude/OpenAI.
+// that keyField now that Groq has been removed as a chat/normalize
+// provider (groqApiKey is kept in settings for future Whisper support).
 function getAvailableModels(models, settings) {
   const skip = (m) => {
     if (m.provider === "gemini") return !settings.geminiApiKey;
     if (m.provider === "claude") return !settings.claudeApiKey;
-    if (m.provider === "groq") return !settings.groqApiKey;
     if (m.provider === "openai") return !settings.openaiApiKey;
-    if (m.provider === "auto") return !(settings.geminiApiKey || settings.groqApiKey);
+    if (m.provider === "auto") return !settings.geminiApiKey;
     return false;
   };
   return models.filter((m) => !skip(m));
