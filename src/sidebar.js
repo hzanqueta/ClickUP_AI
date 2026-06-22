@@ -806,7 +806,7 @@ var ClickUpSidebarView = class extends obsidian.ItemView {
               let rewritten;
               if (applyModel === "auto-free") {
                 const outcome = await runFreeTierFallback(TEXT_FREE_TIER_CHAIN, plugin.settings, (stepId) => getAIClient(stepId, plugin.settings).apply(noteContent, msg.text, stepId));
-                if (!outcome) return void new obsidian.Notice("Free tier exhausted. Add a Gemini or Groq API key in Settings, or try again later.");
+                if (!outcome) return void new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later.");
                 rewritten = outcome.result;
               } else {
                 rewritten = await getAIClient(applyModel, plugin.settings).apply(noteContent, msg.text, applyModel);
@@ -962,7 +962,7 @@ var ClickUpSidebarView = class extends obsidian.ItemView {
         if (chatModel === "auto-free") {
           const outcome = await runFreeTierFallback(TEXT_FREE_TIER_CHAIN, plugin.settings, (stepId) => getAIClient(stepId, plugin.settings).chat(session.messages, contextText, stepId, genParams));
           if (!outcome) {
-            const exhausted = "Free tier exhausted. Add a Gemini or Groq API key in Settings, or try again later.";
+            const exhausted = "Free tier exhausted. Add a Gemini API key in Settings, or try again later.";
             new obsidian.Notice(exhausted);
             session.messages.push({role:"model",text:`⚠ ${exhausted}`,created:new Date().toISOString()});
           } else {
@@ -1041,7 +1041,7 @@ var ClickUpSidebarView = class extends obsidian.ItemView {
     const context = plugin.resolveActiveContext(activeFile);
     const hasGeminiKey = !!plugin.settings.geminiApiKey;
     const hasClaudeKey = !!plugin.settings.claudeApiKey;
-    const hasAI = hasGeminiKey || hasClaudeKey || !!plugin.settings.groqApiKey || !!plugin.settings.openaiApiKey;
+    const hasAI = hasGeminiKey || hasClaudeKey || !!plugin.settings.openaiApiKey;
     if (!hasAI) this._activeTab = "tasks";
     this._activeContextSignature = plugin.contextSignature(context);
     this._sendBtn = null;
