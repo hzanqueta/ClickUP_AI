@@ -168,3 +168,15 @@ _Live tracking. Sem histórico — apenas estado actual. Cada item tagueado com 
 ### RESOLVED
 
 _(itens de Fase 1 todos RESOLVED — ver histórico de sessões anteriores)_
+
+11. **[3.3] xlsx no Haiku (Claude) não funciona — pendente investigação.**
+   docx e zip funcionaram com free tier (Gemini). xlsx funcionou após SheetJS (bundle 690kb). Haiku não conseguiu processar o xlsx — erro não registado. Testar com ficheiro xlsx real no Haiku e registar o erro exacto antes de investigar.
+
+12. **[Fase 4] Groq — manter apenas para Whisper (transcrição de áudio), remover do chat/normalize.**
+   Decisão (22/06/2026): `groqApiKey` permanece nas Settings. Classe `GroqAPI` de chat removida (item 8). Futura classe `GroqWhisperAPI` usará endpoint `/openai/v1/audio/transcriptions` com modelo `whisper-large-v3-turbo` (free tier: 7200s/dia). Implementar na sessão de transcrição de áudio.
+
+13. **[Fase 4] Suggested Prompts — reimplementar com comportamento Copilot.**
+   Sugerir prompts na aba AI enquanto não há mensagens. Desaparecem assim que o utilizador envia a primeira mensagem (via suggested prompt ou texto próprio). Comportamento idêntico ao Obsidian Copilot. Feature foi removida na Fase 2 por bug de overlap no desktop — reimplementar do zero com layout mais simples.
+
+14. **[Fase 4] Botão/link na sidebar para aceder às opções do plugin (Settings).**
+   Restaurar acesso rápido às Settings do plugin directamente da sidebar, sem precisar de ir a Settings → Community Plugins → ClickUp AI.

@@ -124,3 +124,27 @@ esperado real (não há spec/CSD escrita para a lógica funcional).
 **Linked Upstream Proposals:** —
 
 **Completion date:** —
+**Docs actualizados nesta fase:** `phase_map.md` (Fase 3 aberta, estrutura
+3.1–3.4 definida); `open_issues.md` (itens 2–14 registados e actualizados
+ao longo das sessões de 21–22/06/2026).
+
+**Linked Upstream Proposals:** UP-022 (badges de capacidade por modelo —
+implementado); UP-023 (toggle imageFallbackEnabled — implementado).
+
+**Alterações desta fase (22/06/2026):**
+- Migração multi-provider completa (Gemini, Claude, OpenAI) — Groq removido
+  do chat/normalize; `groqApiKey` mantido para Whisper futuro (item 12)
+- Suporte a anexos docx/xlsx/zip no chat via SheetJS mini (bundle 681kb)
+- Fix Claude API 400: `temperature` e `top_p` mutuamente exclusivos
+- Defaults de geração ajustados: `chatTemperature: 0.3`, `chatTopP: 0.9`
+- UP-022/023 RESOLVED: badges ⚡👁$ em 4 dropdowns + toggle fallback vision
+- Git inicializado na pasta do projecto
+- `open_issues.md` restaurado após corrupção de encoding
+
+**Itens OPEN pendentes (fecho da Fase 3):**
+- Items 4, 9, 10: pendente teste iPad
+- Items 5b, 6: decidir após testes
+- Item 11: xlsx no Haiku — pendente investigação
+- Items 13, 14: próxima sessão
+
+**Completion date:** —
