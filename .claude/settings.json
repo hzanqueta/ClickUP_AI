@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node --check src/keyboard-avoidance.js)",
+      "Bash(node --check src/sidebar.js)",
+      "Bash(node --check src/modals.js)",
+      "Bash(node build.js)",
+      "Bash(node --check src/settings-modals.js)",
+      "Bash(node --check src/plugin.js)",
+      "Bash(node --check src/chat-context.js)",
+      "Bash(node --check src/styles.js)",
+      "Bash(awk '/_renderAI\\\\\\(parent/,0' src/sidebar.js)",
+      "Bash(grep -n \"^var { VIEW_TYPE, CHAT_MODELS\" src/sidebar.js)",
+      "Bash(node --check src/context-modal.js)",
+      "Bash(grep -n '`' src/styles.js)"
+    ]
+  }
+}
