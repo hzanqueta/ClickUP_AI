@@ -143,8 +143,5 @@ implementado); UP-023 (toggle imageFallbackEnabled — implementado).
 
 **Itens OPEN pendentes (fecho da Fase 3):**
 - Items 4, 9, 10: pendente teste iPad
-- Items 5b, 6: decidir após testes
-- Item 11: xlsx no Haiku — pendente investigação
-- Items 13, 14: próxima sessão
 
 **Completion date:** —

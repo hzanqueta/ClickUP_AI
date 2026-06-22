@@ -13958,10 +13958,10 @@ var require_sidebar = __commonJS({
         return VIEW_TYPE;
       }
       getDisplayText() {
-        return "ClickUp";
+        return "ClickUp AI";
       }
       getIcon() {
-        return "check-square";
+        return "list-todo";
       }
       _getMountEl() {
         if (this._mountEl && this._mountEl.isConnected) return this._mountEl;
@@ -14380,9 +14380,14 @@ var require_sidebar = __commonJS({
         const logo = titleWrap.createEl("div", { cls: "cu-sidebar-logo" });
         this._setIcon(logo, "check-square", "\u2713");
         const titleText = titleWrap.createEl("div", { cls: "cu-sidebar-title-text" });
-        titleText.createEl("div", { text: "ClickUp", cls: "cu-sidebar-title" });
+        titleText.createEl("div", { text: "ClickUp AI", cls: "cu-sidebar-title" });
         titleText.createEl("div", { text: "Obsidian task bridge", cls: "cu-sidebar-subtitle" });
         const headerIcons = header.createEl("div", { cls: "cu-header-icons" });
+        const settingsBtn = this._iconButton(headerIcons, "settings", "Plugin settings", "\u2699");
+        settingsBtn.addEventListener("click", () => {
+          plugin.app.setting.open();
+          plugin.app.setting.openTabById(plugin.manifest.id);
+        });
         const refreshBtn = this._iconButton(headerIcons, "refresh-cw", "Refresh", "\u21BB");
         refreshBtn.addEventListener("click", () => this.render());
         const tabs = containerEl.createEl("div", { cls: `cu-view-tabs${hasAI ? "" : " cu-view-tabs-single"}`, attr: { role: "tablist" } });
@@ -14599,6 +14604,29 @@ var require_sidebar = __commonJS({
           });
         };
         renderRelevantNote();
+        const suggestedPromptsOuter = scroll.createEl("section", { cls: "cu-card cu-suggested-prompts-card" });
+        suggestedPromptsOuter.style.display = session.messages.length === 0 ? "block" : "none";
+        suggestedPromptsOuter.createEl("div", { text: "SUGGESTED PROMPTS", cls: "cu-card-eyebrow" });
+        const suggestedPromptsContainer = suggestedPromptsOuter.createEl("div", { cls: "cu-suggested-prompts" });
+        suggestedPromptsContainer.style.display = "flex";
+        const suggestedPrompts = [
+          { title: "Convert to Tasks", description: "Convert my notes into structured tasks" },
+          { title: "Extract Action Items", description: "Summarize and extract action items from this note" },
+          { title: "Project Milestones", description: "Break down this project into milestones and subtasks" },
+          { title: "Find Gaps", description: "What's unclear or missing in my notes?" }
+        ];
+        suggestedPrompts.forEach(({ title, description }) => {
+          const card = suggestedPromptsContainer.createEl("div", { cls: "cu-suggested-prompt" });
+          const cardText = card.createEl("div", { cls: "cu-suggested-prompt-text" });
+          cardText.createEl("div", { text: title, cls: "cu-suggested-prompt-title" });
+          cardText.createEl("div", { text: description, cls: "cu-suggested-prompt-desc" });
+          const cardIcon = card.createEl("div", { cls: "cu-suggested-prompt-icon" });
+          cardIcon.textContent = "\u21B5";
+          card.addEventListener("click", () => {
+            textarea.value = description;
+            sendMessage();
+          });
+        });
         let textarea;
         const conversationSection = scroll.createEl("section", { cls: "cu-ai-section cu-conversation-section" });
         const conversationTitle = conversationSection.createEl("div", { text: "Conversation", cls: "cu-ai-section-title cu-conversation-title", attr: { "aria-hidden": "true" } });
@@ -14615,6 +14643,7 @@ var require_sidebar = __commonJS({
         };
         const renderMessages = () => {
           chatHistory.empty();
+          suggestedPromptsOuter.style.display = session.messages.length === 0 ? "block" : "none";
           conversationSection.classList.toggle("cu-conversation-empty", session.messages.length === 0);
           conversationTitle.style.display = session.messages.length ? "block" : "none";
           session.messages.forEach((msg, idx) => {
@@ -15995,6 +16024,55 @@ body.is-mobile .cu-chat-overlay-placeholder {
   .cu-btn-text-primary, .cu-btn-text-secondary { min-height: 42px; }
   .cu-icon-btn { width: 34px; height: 34px; }
 }
+
+/* \u2500\u2500 AI tab: suggested prompt cards (empty-chat state) \u2500\u2500 */
+.cu-suggested-prompts {
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+}
+.cu-suggested-prompts-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.cu-suggested-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--cu-radius-md);
+  border: 1px solid var(--cu-border);
+  background: var(--cu-surface-raised);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.cu-suggested-prompt:hover {
+  background: var(--cu-soft-accent);
+}
+.cu-suggested-prompt-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cu-suggested-prompt-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+.cu-suggested-prompt-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.cu-suggested-prompt-icon {
+  font-size: 14px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
   `;
       document.head.appendChild(style);
     }
@@ -16009,7 +16087,7 @@ var require_plugin = __commonJS({
     var obsidian = require("obsidian");
     var { DEFAULT_SETTINGS, VIEW_TYPE, NORMALIZE_MODELS, CHAT_MODELS, getAvailableModels, SUPPORTED_NORMALIZE_EXTENSIONS } = require_constants();
     var { ClickUpAPI, apiErrorMessage } = require_api_clickup();
-    var { GeminiAPI, ClaudeAPI, getAIClient, TEXT_FREE_TIER_CHAIN, IMAGE_FREE_TIER_CHAIN, runFreeTierFallback } = require_api_ai();
+    var { getAIClient, TEXT_FREE_TIER_CHAIN, IMAGE_FREE_TIER_CHAIN, runFreeTierFallback } = require_api_ai();
     var { parseExcalidraw, parseCanvas, fileToBase64, mimeTypeFromExtension, parseTasksSection, parseDueDate, noteHasTasks, IMAGE_EXTENSIONS } = require_helpers();
     var { CuModal, PickerModal, NameModal, TaskFormModal } = require_modals();
     var { SendContextModal } = require_context_modal();
@@ -16128,7 +16206,7 @@ var require_plugin = __commonJS({
           plugin.settings.chatAutosave = val;
           await plugin.saveSettings();
         }));
-        new obsidian.Setting(containerEl).setName("Use free tier fallback for images").setDesc("Automatically tries Gemini \u2192 Qwen when processing images, PDFs, and Excalidraw drawings. Disable if you prefer to use your selected model directly.").addToggle((tog) => tog.setValue(s.imageFallbackEnabled !== false).onChange(async (val) => {
+        new obsidian.Setting(containerEl).setName("Use free tier fallback for images").setDesc("Automatically tries Gemini Flash \u2192 Gemini Lite when processing images, PDFs, and Excalidraw drawings. Disable if you prefer to use your selected model directly.").addToggle((tog) => tog.setValue(s.imageFallbackEnabled !== false).onChange(async (val) => {
           plugin.settings.imageFallbackEnabled = val;
           await plugin.saveSettings();
         }));
@@ -16156,7 +16234,7 @@ var require_plugin = __commonJS({
         await this.loadSettings();
         this.api = new ClickUpAPI(this.settings.apiKey);
         this.registerView(VIEW_TYPE, (leaf) => new ClickUpSidebarView(leaf, this));
-        this.addRibbonIcon("check-square", "ClickUp", () => this.activateSidebar());
+        this.addRibbonIcon("list-todo", "ClickUp AI", () => this.activateSidebar());
         this.addSettingTab(new ClickUpSettingsTab(this.app, this));
         this.addCommand({ id: "set-context", name: "CU: Set Context", callback: () => this.cmdSetContext() });
         this.addCommand({ id: "new-task", name: "CU: New Task", callback: () => this.cmdNewTask() });
@@ -16308,8 +16386,6 @@ var require_plugin = __commonJS({
         const label = modelDef?.label || model;
         const ext = file.extension?.toLowerCase();
         const notice = new obsidian.Notice(`Normalizing via ${label}\u2026`, 0);
-        const geminiKey = this.settings.geminiApiKey;
-        const claudeKey = this.settings.claudeApiKey;
         try {
           let normalized = "";
           if (ext === "md") {
@@ -16421,19 +16497,18 @@ ${content.split("\n").map((l) => "> " + l).join("\n")}
               new obsidian.Notice("No text elements found in Excalidraw file.");
               return;
             }
-            let excalidrawLabel = "Gemini Lite";
-            if (geminiKey) {
-              try {
-                normalized = await new GeminiAPI(geminiKey).normalize(extracted, "gemini-3.1-flash-lite");
-              } catch (e) {
-                if (!claudeKey) throw e;
-                new obsidian.Notice("Gemini unavailable \u2014 trying Haiku\u2026");
-                normalized = await new ClaudeAPI(claudeKey).normalize(extracted, "claude-haiku-4-5-20251001");
-                excalidrawLabel = "Haiku";
+            let excalidrawLabel = label;
+            if (model === "auto-free") {
+              const outcome = await runFreeTierFallback(TEXT_FREE_TIER_CHAIN, this.settings, (stepId) => getAIClient(stepId, this.settings).normalize(extracted, stepId));
+              if (!outcome) {
+                notice.hide();
+                new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later.");
+                return;
               }
+              normalized = outcome.result;
+              excalidrawLabel = outcome.label;
             } else {
-              normalized = await new ClaudeAPI(claudeKey).normalize(extracted, "claude-haiku-4-5-20251001");
-              excalidrawLabel = "Haiku";
+              normalized = await getAIClient(model, this.settings).normalize(extracted, model);
             }
             await this.createCompanionNote(file, normalized, excalidrawLabel);
             return;
@@ -16445,18 +16520,18 @@ ${content.split("\n").map((l) => "> " + l).join("\n")}
               new obsidian.Notice("No text content found in Canvas file.");
               return;
             }
-            let canvasLabel = "Gemini Lite";
-            if (geminiKey) {
-              try {
-                normalized = await new GeminiAPI(geminiKey).normalize(extracted, "gemini-3.1-flash-lite");
-              } catch (e) {
-                if (!claudeKey) throw e;
-                normalized = await new ClaudeAPI(claudeKey).normalize(extracted, "claude-haiku-4-5-20251001");
-                canvasLabel = "Haiku";
+            let canvasLabel = label;
+            if (model === "auto-free") {
+              const outcome = await runFreeTierFallback(TEXT_FREE_TIER_CHAIN, this.settings, (stepId) => getAIClient(stepId, this.settings).normalize(extracted, stepId));
+              if (!outcome) {
+                notice.hide();
+                new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later.");
+                return;
               }
+              normalized = outcome.result;
+              canvasLabel = outcome.label;
             } else {
-              normalized = await new ClaudeAPI(claudeKey).normalize(extracted, "claude-haiku-4-5-20251001");
-              canvasLabel = "Haiku";
+              normalized = await getAIClient(model, this.settings).normalize(extracted, model);
             }
             await this.createCompanionNote(file, normalized, canvasLabel);
             return;
@@ -16546,19 +16621,18 @@ ${content.split("\n").map((l) => "> " + l).join("\n")}
               return;
             }
             const truncated = raw.slice(0, 4e3);
-            let txtLabel = "Gemini Lite";
-            if (geminiKey) {
-              try {
-                normalized = await new GeminiAPI(geminiKey).normalize(truncated, "gemini-3.1-flash-lite");
-              } catch (e) {
-                if (!claudeKey) throw e;
-                new obsidian.Notice("Gemini unavailable \u2014 trying Haiku\u2026");
-                normalized = await new ClaudeAPI(claudeKey).normalize(truncated, "claude-haiku-4-5-20251001");
-                txtLabel = "Haiku";
+            let txtLabel = label;
+            if (model === "auto-free") {
+              const outcome = await runFreeTierFallback(TEXT_FREE_TIER_CHAIN, this.settings, (stepId) => getAIClient(stepId, this.settings).normalize(truncated, stepId));
+              if (!outcome) {
+                notice.hide();
+                new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later.");
+                return;
               }
+              normalized = outcome.result;
+              txtLabel = outcome.label;
             } else {
-              normalized = await new ClaudeAPI(claudeKey).normalize(truncated, "claude-haiku-4-5-20251001");
-              txtLabel = "Haiku";
+              normalized = await getAIClient(model, this.settings).normalize(truncated, model);
             }
             notice.hide();
             if (!normalized) {

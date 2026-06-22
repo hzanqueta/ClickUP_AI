@@ -1,7 +1,7 @@
 {
   "id": "clickup-obsidian",
-  "name": "ClickUp",
-  "version": "2.0.19",
+  "name": "ClickUp AI",
+  "version": "2.0.20",
   "minAppVersion": "1.0.0",
   "description": "Create ClickUp tasks and use a context-aware AI chat directly from Obsidian.",
   "author": "Hugo Zanqueta",

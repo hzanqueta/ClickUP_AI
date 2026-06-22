@@ -4,7 +4,7 @@
 var obsidian = require("obsidian");
 var { DEFAULT_SETTINGS, VIEW_TYPE, NORMALIZE_MODELS, CHAT_MODELS, getAvailableModels, SUPPORTED_NORMALIZE_EXTENSIONS } = require('./constants');
 var { ClickUpAPI, apiErrorMessage } = require('./api-clickup');
-var { GeminiAPI, ClaudeAPI, getAIClient, TEXT_FREE_TIER_CHAIN, IMAGE_FREE_TIER_CHAIN, runFreeTierFallback } = require('./api-ai');
+var { getAIClient, TEXT_FREE_TIER_CHAIN, IMAGE_FREE_TIER_CHAIN, runFreeTierFallback } = require('./api-ai');
 var { parseExcalidraw, parseCanvas, fileToBase64, mimeTypeFromExtension, parseTasksSection, parseDueDate, noteHasTasks, IMAGE_EXTENSIONS } = require('./helpers');
 var { CuModal, PickerModal, NameModal, TaskFormModal } = require('./modals');
 var { SendContextModal } = require('./context-modal');
@@ -154,7 +154,7 @@ var ClickUpSettingsTab = class extends obsidian.PluginSettingTab {
       plugin.settings.chatAutosave = val;
       await plugin.saveSettings();
     }));
-    new obsidian.Setting(containerEl).setName("Use free tier fallback for images").setDesc("Automatically tries Gemini → Qwen when processing images, PDFs, and Excalidraw drawings. Disable if you prefer to use your selected model directly.").addToggle((tog) => tog.setValue(s.imageFallbackEnabled !== false).onChange(async (val) => {
+    new obsidian.Setting(containerEl).setName("Use free tier fallback for images").setDesc("Automatically tries Gemini Flash → Gemini Lite when processing images, PDFs, and Excalidraw drawings. Disable if you prefer to use your selected model directly.").addToggle((tog) => tog.setValue(s.imageFallbackEnabled !== false).onChange(async (val) => {
       plugin.settings.imageFallbackEnabled = val;
       await plugin.saveSettings();
     }));
@@ -182,7 +182,7 @@ var ClickUpPlugin2 = class extends obsidian.Plugin {
     await this.loadSettings();
     this.api = new ClickUpAPI(this.settings.apiKey);
     this.registerView(VIEW_TYPE, (leaf) => new ClickUpSidebarView(leaf, this));
-    this.addRibbonIcon("check-square", "ClickUp", () => this.activateSidebar());
+    this.addRibbonIcon("list-todo", "ClickUp AI", () => this.activateSidebar());
     this.addSettingTab(new ClickUpSettingsTab(this.app, this));
     this.addCommand({ id: "set-context", name: "CU: Set Context", callback: () => this.cmdSetContext() });
     this.addCommand({ id: "new-task", name: "CU: New Task", callback: () => this.cmdNewTask() });
@@ -340,8 +340,6 @@ var ClickUpPlugin2 = class extends obsidian.Plugin {
     const label = modelDef?.label || model;
     const ext = file.extension?.toLowerCase();
     const notice = new obsidian.Notice(`Normalizing via ${label}\u2026`, 0);
-    const geminiKey = this.settings.geminiApiKey;
-    const claudeKey = this.settings.claudeApiKey;
     try {
       let normalized = "";
       if (ext === "md") {
@@ -453,19 +451,13 @@ ${content.split("\n").map((l) => "> " + l).join("\n")}
           new obsidian.Notice("No text elements found in Excalidraw file.");
           return;
         }
-        let excalidrawLabel = "Gemini Lite";
-        if (geminiKey) {
-          try {
-            normalized = await new GeminiAPI(geminiKey).normalize(extracted, "gemini-3.1-flash-lite");
-          } catch (e) {
-            if (!claudeKey) throw e;
-            new obsidian.Notice("Gemini unavailable \u2014 trying Haiku\u2026");
-            normalized = await new ClaudeAPI(claudeKey).normalize(extracted, "claude-haiku-4-5-20251001");
-            excalidrawLabel = "Haiku";
-          }
+        let excalidrawLabel = label;
+        if (model === "auto-free") {
+          const outcome = await runFreeTierFallback(TEXT_FREE_TIER_CHAIN, this.settings, (stepId) => getAIClient(stepId, this.settings).normalize(extracted, stepId));
+          if (!outcome) { notice.hide(); new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later."); return; }
+          normalized = outcome.result; excalidrawLabel = outcome.label;
         } else {
-          normalized = await new ClaudeAPI(claudeKey).normalize(extracted, "claude-haiku-4-5-20251001");
-          excalidrawLabel = "Haiku";
+          normalized = await getAIClient(model, this.settings).normalize(extracted, model);
         }
         await this.createCompanionNote(file, normalized, excalidrawLabel);
         return;
@@ -477,18 +469,13 @@ ${content.split("\n").map((l) => "> " + l).join("\n")}
           new obsidian.Notice("No text content found in Canvas file.");
           return;
         }
-        let canvasLabel = "Gemini Lite";
-        if (geminiKey) {
-          try {
-            normalized = await new GeminiAPI(geminiKey).normalize(extracted, "gemini-3.1-flash-lite");
-          } catch (e) {
-            if (!claudeKey) throw e;
-            normalized = await new ClaudeAPI(claudeKey).normalize(extracted, "claude-haiku-4-5-20251001");
-            canvasLabel = "Haiku";
-          }
+        let canvasLabel = label;
+        if (model === "auto-free") {
+          const outcome = await runFreeTierFallback(TEXT_FREE_TIER_CHAIN, this.settings, (stepId) => getAIClient(stepId, this.settings).normalize(extracted, stepId));
+          if (!outcome) { notice.hide(); new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later."); return; }
+          normalized = outcome.result; canvasLabel = outcome.label;
         } else {
-          normalized = await new ClaudeAPI(claudeKey).normalize(extracted, "claude-haiku-4-5-20251001");
-          canvasLabel = "Haiku";
+          normalized = await getAIClient(model, this.settings).normalize(extracted, model);
         }
         await this.createCompanionNote(file, normalized, canvasLabel);
         return;
@@ -586,19 +573,13 @@ ${content.split("\n").map((l) => "> " + l).join("\n")}
           return;
         }
         const truncated = raw.slice(0, 4e3);
-        let txtLabel = "Gemini Lite";
-        if (geminiKey) {
-          try {
-            normalized = await new GeminiAPI(geminiKey).normalize(truncated, "gemini-3.1-flash-lite");
-          } catch (e) {
-            if (!claudeKey) throw e;
-            new obsidian.Notice("Gemini unavailable \u2014 trying Haiku\u2026");
-            normalized = await new ClaudeAPI(claudeKey).normalize(truncated, "claude-haiku-4-5-20251001");
-            txtLabel = "Haiku";
-          }
+        let txtLabel = label;
+        if (model === "auto-free") {
+          const outcome = await runFreeTierFallback(TEXT_FREE_TIER_CHAIN, this.settings, (stepId) => getAIClient(stepId, this.settings).normalize(truncated, stepId));
+          if (!outcome) { notice.hide(); new obsidian.Notice("Free tier exhausted. Add a Gemini API key in Settings, or try again later."); return; }
+          normalized = outcome.result; txtLabel = outcome.label;
         } else {
-          normalized = await new ClaudeAPI(claudeKey).normalize(truncated, "claude-haiku-4-5-20251001");
-          txtLabel = "Haiku";
+          normalized = await getAIClient(model, this.settings).normalize(truncated, model);
         }
         notice.hide();
         if (!normalized) {

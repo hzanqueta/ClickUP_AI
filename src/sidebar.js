@@ -9,23 +9,8 @@ var { parseTasksSection } = require('./helpers');
 var { ChatSettingsModal } = require('./settings-modals');
 var { ChatStore, ContextMenuPopover, AttachMenuPopover, VaultNotePickerModal, VaultFolderPickerModal, WebContextModal, fetchWebContext, buildContextText, readExternalFile, formatBytes } = require('./chat-context');
 var { watchKeyboard, computeBaselineHeight } = require('./keyboard-avoidance');
-// ── Experiment: in-flow chat composer (no document.body overlay) ──
-// Default (current) behavior re-parents .cu-chat-shell to document.body as
-// a `position: fixed` element so it can be pinned above the mobile
-// keyboard (see _activateChatOverlay/_restoreChatOverlay/_captureChatBaseline
-// and the onResize() overlay-sync below). That re-parenting is what makes
-// the chat composer "ghost" for a moment when the sidebar is hidden/shown,
-// since it's no longer naturally tied to the sidebar's own visibility.
-//
-// This flag tests the alternative: leave .cu-chat-shell in normal document
-// flow (same as .cu-task-view) and let the existing flex/overflow CSS
-// (.cu-ai-view > .cu-ai-scroll flex:1 + .cu-chat-shell flex:0 0 auto)
-// naturally compress when the visible viewport shrinks for the keyboard,
-// the same way Obsidian Copilot's chat view reportedly does.
-//
-// Flip back to `true` to instantly restore the previous overlay behavior —
-// every overlay-only code path below is gated on this flag, nothing was
-// deleted.
+// In-flow composer: .cu-chat-shell stays in normal document flow.
+// Keyboard avoidance uses the _keyboardSpacerEl approach (see _setupMobileKeyboardObserver).
 const CU_CHAT_USE_FIXED_OVERLAY = false;
 // Obsidian's desktop status bar (backlink count, word count, etc.) is a
 // fixed-height bar docked to the bottom of the whole app window, outside
@@ -72,10 +57,10 @@ var ClickUpSidebarView = class extends obsidian.ItemView {
     return VIEW_TYPE;
   }
   getDisplayText() {
-    return "ClickUp";
+    return "ClickUp AI";
   }
   getIcon() {
-    return "check-square";
+    return "list-todo";
   }
   _getMountEl() {
     if (this._mountEl && this._mountEl.isConnected) return this._mountEl;
@@ -517,9 +502,14 @@ var ClickUpSidebarView = class extends obsidian.ItemView {
     const logo = titleWrap.createEl("div", { cls: "cu-sidebar-logo" });
     this._setIcon(logo, "check-square", "✓");
     const titleText = titleWrap.createEl("div", { cls: "cu-sidebar-title-text" });
-    titleText.createEl("div", { text: "ClickUp", cls: "cu-sidebar-title" });
+    titleText.createEl("div", { text: "ClickUp AI", cls: "cu-sidebar-title" });
     titleText.createEl("div", { text: "Obsidian task bridge", cls: "cu-sidebar-subtitle" });
     const headerIcons = header.createEl("div", { cls: "cu-header-icons" });
+    const settingsBtn = this._iconButton(headerIcons, "settings", "Plugin settings", "⚙");
+    settingsBtn.addEventListener("click", () => {
+      plugin.app.setting.open();
+      plugin.app.setting.openTabById(plugin.manifest.id);
+    });
     const refreshBtn = this._iconButton(headerIcons, "refresh-cw", "Refresh", "↻");
     refreshBtn.addEventListener("click", () => this.render());
     const tabs = containerEl.createEl("div", { cls: `cu-view-tabs${hasAI ? "" : " cu-view-tabs-single"}`, attr: { role: "tablist" } });
@@ -756,6 +746,30 @@ var ClickUpSidebarView = class extends obsidian.ItemView {
       });
     };
     renderRelevantNote();
+    // Suggested prompts — shown only when chat is empty
+    const suggestedPromptsOuter = scroll.createEl("section", { cls: "cu-card cu-suggested-prompts-card" });
+    suggestedPromptsOuter.style.display = session.messages.length === 0 ? "block" : "none";
+    suggestedPromptsOuter.createEl("div", { text: "SUGGESTED PROMPTS", cls: "cu-card-eyebrow" });
+    const suggestedPromptsContainer = suggestedPromptsOuter.createEl("div", { cls: "cu-suggested-prompts" });
+    suggestedPromptsContainer.style.display = "flex";
+    const suggestedPrompts = [
+      { title: "Convert to Tasks", description: "Convert my notes into structured tasks" },
+      { title: "Extract Action Items", description: "Summarize and extract action items from this note" },
+      { title: "Project Milestones", description: "Break down this project into milestones and subtasks" },
+      { title: "Find Gaps", description: "What's unclear or missing in my notes?" }
+    ];
+    suggestedPrompts.forEach(({ title, description }) => {
+      const card = suggestedPromptsContainer.createEl("div", { cls: "cu-suggested-prompt" });
+      const cardText = card.createEl("div", { cls: "cu-suggested-prompt-text" });
+      cardText.createEl("div", { text: title, cls: "cu-suggested-prompt-title" });
+      cardText.createEl("div", { text: description, cls: "cu-suggested-prompt-desc" });
+      const cardIcon = card.createEl("div", { cls: "cu-suggested-prompt-icon" });
+      cardIcon.textContent = "↵";
+      card.addEventListener("click", () => {
+        textarea.value = description;
+        sendMessage();
+      });
+    });
     let textarea;
     const conversationSection = scroll.createEl("section", { cls: "cu-ai-section cu-conversation-section" });
     const conversationTitle = conversationSection.createEl("div", { text: "Conversation", cls: "cu-ai-section-title cu-conversation-title", attr: { "aria-hidden": "true" } });
@@ -771,6 +785,8 @@ var ClickUpSidebarView = class extends obsidian.ItemView {
     };
     const renderMessages = () => {
       chatHistory.empty();
+      // Hide suggested prompts once chat has messages
+      suggestedPromptsOuter.style.display = session.messages.length === 0 ? "block" : "none";
       conversationSection.classList.toggle("cu-conversation-empty", session.messages.length === 0);
       conversationTitle.style.display = session.messages.length ? "block" : "none";
       session.messages.forEach((msg, idx) => {

@@ -993,6 +993,55 @@ body.is-mobile .cu-chat-overlay-placeholder {
   .cu-btn-text-primary, .cu-btn-text-secondary { min-height: 42px; }
   .cu-icon-btn { width: 34px; height: 34px; }
 }
+
+/* ── AI tab: suggested prompt cards (empty-chat state) ── */
+.cu-suggested-prompts {
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+}
+.cu-suggested-prompts-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.cu-suggested-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--cu-radius-md);
+  border: 1px solid var(--cu-border);
+  background: var(--cu-surface-raised);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.cu-suggested-prompt:hover {
+  background: var(--cu-soft-accent);
+}
+.cu-suggested-prompt-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cu-suggested-prompt-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+.cu-suggested-prompt-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.cu-suggested-prompt-icon {
+  font-size: 14px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
   `;
   document.head.appendChild(style);
 }
