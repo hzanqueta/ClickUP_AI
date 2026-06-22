@@ -193,13 +193,146 @@ async function buildContextText(app, contexts) {
   }
   return chunks.join("\n\n");
 }
+// Shared ZIP reader for extractDocx/extractXlsx/extractZip — .docx/.xlsx/.zip
+// are all ZIP containers. Prefers window.fflate.unzipSync (already bundled
+// with Obsidian, handles DEFLATE/STORED and central-directory edge cases
+// correctly) and falls back to a minimal local-file-header scan + native
+// DecompressionStream("deflate-raw") when fflate isn't available. Returns
+// a { filename: Uint8Array } map, or null if nothing could be read.
+async function unzipEntries(buffer) {
+  try {
+    const bytes = new Uint8Array(buffer);
+    if (window.fflate?.unzipSync) return window.fflate.unzipSync(bytes);
+    const entries = {};
+    const dec = new TextDecoder();
+    let offset = 0;
+    while (offset < bytes.length - 4) {
+      if (bytes[offset] === 0x50 && bytes[offset + 1] === 0x4b && bytes[offset + 2] === 0x03 && bytes[offset + 3] === 0x04) {
+        const method = bytes[offset + 8] | (bytes[offset + 9] << 8);
+        const compSize = bytes[offset + 18] | (bytes[offset + 19] << 8) | (bytes[offset + 20] << 16) | (bytes[offset + 21] << 24);
+        const nameLen = bytes[offset + 26] | (bytes[offset + 27] << 8);
+        const extraLen = bytes[offset + 28] | (bytes[offset + 29] << 8);
+        const nameStart = offset + 30;
+        const name = dec.decode(bytes.subarray(nameStart, nameStart + nameLen));
+        const dataStart = nameStart + nameLen + extraLen;
+        const raw = bytes.subarray(dataStart, dataStart + compSize);
+        if (!name.endsWith("/") && compSize > 0) {
+          if (method === 0) {
+            entries[name] = raw;
+          } else if (method === 8 && typeof DecompressionStream !== "undefined") {
+            const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+            entries[name] = new Uint8Array(await new Response(stream).arrayBuffer());
+          }
+        }
+        offset = dataStart + compSize;
+      } else {
+        offset++;
+      }
+    }
+    return entries;
+  } catch (e) {
+    return null;
+  }
+}
+function decodeXmlEntities(str) {
+  return str.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/&amp;/g, "&");
+}
+async function extractDocx(buffer) {
+  try {
+    const entries = await unzipEntries(buffer);
+    const docXml = entries?.["word/document.xml"];
+    if (!docXml) return null;
+    const xml = new TextDecoder().decode(docXml);
+    const paragraphs = xml.match(/<w:p[ >][\s\S]*?<\/w:p>/g) || [];
+    const lines = paragraphs.map((p) => {
+      const runs = p.match(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g) || [];
+      return runs.map((r) => decodeXmlEntities(r.replace(/<w:t[^>]*>/, "").replace(/<\/w:t>/, ""))).join(" ");
+    });
+    const text = lines.join("\n").trim();
+    return text ? text.slice(0, 8e4) : null;
+  } catch (e) {
+    return null;
+  }
+}
+async function extractXlsx(buffer) {
+  try {
+    const entries = await unzipEntries(buffer);
+    if (!entries) return null;
+    let sharedStrings = [];
+    const sharedXml = entries["xl/sharedStrings.xml"];
+    if (sharedXml) {
+      const xml = new TextDecoder().decode(sharedXml);
+      const items = xml.match(/<si[ >][\s\S]*?<\/si>/g) || [];
+      sharedStrings = items.map((si) => {
+        const runs = si.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || [];
+        return runs.map((r) => decodeXmlEntities(r.replace(/<t[^>]*>/, "").replace(/<\/t>/, ""))).join("");
+      });
+    }
+    const sheetNames = Object.keys(entries).filter((n) => /^xl\/worksheets\/.+\.xml$/i.test(n)).sort();
+    if (!sheetNames.length) return null;
+    const blocks = sheetNames.map((name, idx) => {
+      const xml = new TextDecoder().decode(entries[name]);
+      const rows = xml.match(/<row[ >][\s\S]*?<\/row>/g) || [];
+      const lines = rows.map((row) => {
+        const cells = row.match(/<c[ >][\s\S]*?<\/c>|<c[^>]*\/>/g) || [];
+        return cells.map((cell) => {
+          const v = cell.match(/<v>([\s\S]*?)<\/v>/);
+          if (!v) return "";
+          return /t="s"/.test(cell) ? sharedStrings[parseInt(v[1], 10)] ?? "" : v[1];
+        }).join("\t");
+      });
+      return `Sheet${idx + 1}:\n${lines.join("\n")}`;
+    });
+    const text = blocks.join("\n\n").trim();
+    return text ? text.slice(0, 8e4) : null;
+  } catch (e) {
+    return null;
+  }
+}
+async function extractZip(buffer) {
+  try {
+    const entries = await unzipEntries(buffer);
+    if (!entries) return null;
+    const textExts = ["md", "txt", "csv", "json", "yaml", "yml", "xml", "html", "htm", "js", "ts", "py", "css", "log", "sql"];
+    let out = "";
+    for (const name of Object.keys(entries)) {
+      const bytes = entries[name];
+      const ext = name.split(".").pop()?.toLowerCase() || "";
+      out += textExts.includes(ext)
+        ? `--- ${name} ---\n${new TextDecoder().decode(bytes).slice(0, 2e3)}\n\n`
+        : `--- ${name} --- (${formatBytes(bytes.byteLength)})\n\n`;
+      if (out.length >= 8e4) break;
+    }
+    const text = out.trim();
+    return text ? text.slice(0, 8e4) : null;
+  } catch (e) {
+    return null;
+  }
+}
 async function readExternalFile(file) {
   const max = 20 * 1024 * 1024;
   if (file.size > max) throw new Error(`${file.name} is larger than 20 MB.`);
   const ext = file.name.split(".").pop()?.toLowerCase() || "";
   const mimeType = file.type || ({ pdf: "application/pdf", md: "text/markdown", txt: "text/plain", csv: "text/csv", json: "application/json", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" }[ext] || "application/octet-stream");
+  const id = `file:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  if (["docx", "doc"].includes(ext)) {
+    const extracted = await extractDocx(await file.arrayBuffer());
+    if (extracted) return { id, name: file.name, size: file.size, mimeType, kind: "text", text: extracted };
+  }
+  if (["xlsx", "xls"].includes(ext)) {
+    const buf = await file.arrayBuffer();
+    const extracted = await extractXlsx(buf);
+    if (extracted) return { id, name: file.name, size: file.size, mimeType, kind: "text", text: extracted };
+    // Extraction failed — never send xlsx as binary (all providers reject the MIME type).
+    // Last resort: surface a clear error so the user knows what happened.
+    throw new Error(`Could not extract content from ${file.name}. Try saving it as .csv or .pdf first.`);
+  }
+  if (ext === "zip") {
+    const extracted = await extractZip(await file.arrayBuffer());
+    if (extracted) return { id, name: file.name, size: file.size, mimeType, kind: "text", text: extracted };
+  }
   const textLike = mimeType.startsWith("text/") || ["md", "txt", "csv", "json", "yaml", "yml", "xml", "html", "htm", "js", "ts", "py", "css", "log", "sql"].includes(ext);
-  const result = { id: `file:${Date.now()}:${Math.random().toString(36).slice(2)}`, name: file.name, size: file.size, mimeType, kind: textLike ? "text" : mimeType.startsWith("image/") ? "image" : mimeType === "application/pdf" ? "pdf" : "binary" };
+  const result = { id, name: file.name, size: file.size, mimeType, kind: textLike ? "text" : mimeType.startsWith("image/") ? "image" : mimeType === "application/pdf" ? "pdf" : "binary" };
   if (textLike) result.text = (await file.text()).slice(0, 8e4);
   else result.data = bytesToBase64(await file.arrayBuffer());
   return result;
